@@ -1,0 +1,4 @@
+# Stay on the tested stable 1.13 branch; review before a 1.14 major upgrade.
+Package: sing-box
+Pin: version 1.13.*
+Pin-Priority: 1001

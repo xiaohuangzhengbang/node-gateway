@@ -1,0 +1,45 @@
+[Unit]
+Description=Node Gateway web panel
+After=network.target sing-box.service
+Wants=sing-box.service
+
+[Service]
+Type=simple
+User=nodepanel
+Group=nodepanel
+StateDirectory=node-panel
+StateDirectoryMode=0700
+WorkingDirectory=/opt/node-panel
+ExecStart=/usr/bin/python3 -I /opt/node-panel/nodepanel.py
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=10s
+UMask=0077
+Environment=PYTHONUNBUFFERED=1
+
+# The unprivileged panel may elevate only the allow-listed helper through sudo.
+# Keep the root helper's capability ceiling limited to state-file ownership and
+# UFW rule updates; the web process itself receives no ambient capabilities.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_SETGID CAP_SETUID CAP_NET_ADMIN CAP_NET_RAW CAP_AUDIT_WRITE
+AmbientCapabilities=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectKernelLogs=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ReadWritePaths=/var/lib/node-panel /etc/node-gateway /etc/sing-box /var/lib/node-gateway /etc/ufw
+MemoryHigh=48M
+MemoryMax=96M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

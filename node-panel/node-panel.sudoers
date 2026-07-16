@@ -1,0 +1,2 @@
+Defaults:nodepanel secure_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+nodepanel ALL=(root) NOPASSWD: /usr/local/libexec/nodepanel-helper *

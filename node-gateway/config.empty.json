@@ -1,0 +1,22 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
+  "inbounds": [],
+  "outbounds": [
+    {
+      "type": "block",
+      "tag": "fail-closed"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "action": "reject",
+        "method": "default"
+      }
+    ],
+    "final": "fail-closed"
+  }
+}
