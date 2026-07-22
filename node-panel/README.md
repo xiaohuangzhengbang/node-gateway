@@ -13,6 +13,13 @@ Security boundaries:
 - First-run password setup is unavailable through the public Nginx endpoint.
 - Nginx rate-limits login requests and Fail2ban watches failed logins.
 
+Node management:
+
+- Each stable ASCII node ID can have an optional Chinese display remark.
+- Remarks can be changed without changing the Shadowsocks port, password, or QR code.
+- The dashboard paginates the node list at 10 nodes per page.
+- The node list can be filtered by a case-insensitive node ID prefix.
+
 First-time setup uses an SSH tunnel:
 
 ```powershell

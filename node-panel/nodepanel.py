@@ -37,7 +37,9 @@ SESSION_COOKIE = "nodepanel_session"
 FLASH_COOKIE = "nodepanel_flash"
 SESSION_AGE = 8 * 60 * 60
 MAX_BODY = 64 * 1024
+PAGE_SIZE = 10
 NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
+PREFIX_RE = re.compile(r"^[a-zA-Z0-9_.-]{0,64}$")
 SETUP_NONCE = secrets.token_urlsafe(32)
 AUTH_LOCK = threading.Lock()
 LOGIN_SEMAPHORE = threading.BoundedSemaphore(2)
@@ -441,8 +443,10 @@ def inspect_ip(ip: str, source_a_html: str | None = None, ping0_fallback: dict |
 
 CSS = """
 :root{color-scheme:light;--bg:#f5f7fb;--card:#fff;--ink:#172033;--muted:#687189;--line:#e3e7ef;--blue:#2563eb;--blue2:#1d4ed8;--green:#0f9f6e;--red:#d33b45;--shadow:0 12px 36px rgba(28,39,64,.08)}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}a{color:var(--blue);text-decoration:none}button,input,select{font:inherit}.shell{max-width:1120px;margin:auto;padding:28px 20px 56px}.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px}.brand{display:flex;align-items:center;gap:12px}.logo{display:grid;place-items:center;width:42px;height:42px;border-radius:13px;background:linear-gradient(145deg,#2563eb,#5b8cff);color:#fff;font-weight:800;box-shadow:0 8px 22px rgba(37,99,235,.28)}h1{font-size:22px;line-height:1.2;margin:0}.subtitle{color:var(--muted);font-size:13px}.nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow)}.pad{padding:22px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px}.stat{padding:18px}.stat strong{display:block;font-size:25px}.stat span{color:var(--muted);font-size:13px}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--green);margin-right:7px}.dot.off{background:var(--red)}.grid{display:grid;grid-template-columns:360px 1fr;gap:18px;align-items:start}h2{font-size:17px;margin:0 0 16px}.form-grid{display:grid;gap:13px}.row2{display:grid;grid-template-columns:1fr 130px;gap:10px}label{display:grid;gap:6px;color:#3b455a;font-size:13px;font-weight:650}input[type=text],input[type=password],input[type=number],select{width:100%;border:1px solid #ccd3df;border-radius:10px;padding:10px 11px;background:#fff;color:var(--ink);outline:none}input:focus,select:focus{border-color:#7aa2ff;box-shadow:0 0 0 3px rgba(37,99,235,.12)}.check{display:flex;align-items:flex-start;gap:9px;font-weight:500}.check input{margin-top:4px}.hint{font-size:12px;color:var(--muted)}.btn{display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:10px;padding:9px 13px;font-weight:700;cursor:pointer;background:#edf2ff;color:#244a9d}.btn:hover{filter:brightness(.98)}.btn.primary{background:var(--blue);color:#fff}.btn.primary:hover{background:var(--blue2)}.btn.danger{background:#fff0f1;color:#b4232d}.btn.ghost{background:#f4f6fa;color:#4f5a70}.btn.small{padding:7px 10px;font-size:13px}.full{width:100%}.flash{padding:12px 14px;border-radius:11px;margin-bottom:16px;border:1px solid}.flash.ok{color:#087653;background:#ebfbf5;border-color:#bcebdc}.flash.error{color:#a12630;background:#fff0f1;border-color:#f3c6ca}.nodes{display:grid;gap:12px}.empty{padding:38px 18px;text-align:center;color:var(--muted)}.node{padding:16px;border:1px solid var(--line);border-radius:14px}.node-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.node-name{font-size:17px;font-weight:800}.pill{display:inline-flex;padding:3px 8px;border-radius:999px;background:#eef3ff;color:#3157ad;font-size:11px;font-weight:750}.meta{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}.meta div{min-width:0}.meta span{display:block;color:var(--muted);font-size:11px}.meta strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions form{margin:0}.login-wrap{min-height:100vh;display:grid;place-items:center;padding:20px}.login{width:min(430px,100%);padding:28px}.login .logo{margin-bottom:18px}.login h1{font-size:24px;margin-bottom:6px}.login p{color:var(--muted);margin:0 0 22px}.login .form-grid{gap:15px}.qr-wrap{text-align:center}.qr{max-width:min(420px,90vw);width:100%;height:auto;border:12px solid #fff;border-radius:18px;box-shadow:var(--shadow);image-rendering:pixelated}.back{display:inline-block;margin-bottom:16px}.danger-zone{border-color:#f0c5c8}.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.footer{color:var(--muted);text-align:center;font-size:12px;margin-top:22px}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}a{color:var(--blue);text-decoration:none}button,input,select{font:inherit}.shell{max-width:1120px;margin:auto;padding:28px 20px 56px}.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px}.brand{display:flex;align-items:center;gap:12px}.logo{display:grid;place-items:center;width:42px;height:42px;border-radius:13px;background:linear-gradient(145deg,#2563eb,#5b8cff);color:#fff;font-weight:800;box-shadow:0 8px 22px rgba(37,99,235,.28)}h1{font-size:22px;line-height:1.2;margin:0}.subtitle{color:var(--muted);font-size:13px}.nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow)}.pad{padding:22px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px}.stat{padding:18px}.stat strong{display:block;font-size:25px}.stat span{color:var(--muted);font-size:13px}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--green);margin-right:7px}.dot.off{background:var(--red)}.grid{display:grid;grid-template-columns:360px 1fr;gap:18px;align-items:start}h2{font-size:17px;margin:0 0 16px}.form-grid{display:grid;gap:13px}.row2{display:grid;grid-template-columns:1fr 130px;gap:10px}label{display:grid;gap:6px;color:#3b455a;font-size:13px;font-weight:650}input[type=text],input[type=password],input[type=number],select{width:100%;border:1px solid #ccd3df;border-radius:10px;padding:10px 11px;background:#fff;color:var(--ink);outline:none}input:focus,select:focus{border-color:#7aa2ff;box-shadow:0 0 0 3px rgba(37,99,235,.12)}.check{display:flex;align-items:flex-start;gap:9px;font-weight:500}.check input{margin-top:4px}.hint{font-size:12px;color:var(--muted)}.btn{display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:10px;padding:9px 13px;font-weight:700;cursor:pointer;background:#edf2ff;color:#244a9d}.btn:hover{filter:brightness(.98)}.btn.primary{background:var(--blue);color:#fff}.btn.primary:hover{background:var(--blue2)}.btn.danger{background:#fff0f1;color:#b4232d}.btn.ghost{background:#f4f6fa;color:#4f5a70}.btn.small{padding:7px 10px;font-size:13px}.full{width:100%}.flash{padding:12px 14px;border-radius:11px;margin-bottom:16px;border:1px solid}.flash.ok{color:#087653;background:#ebfbf5;border-color:#bcebdc}.flash.error{color:#a12630;background:#fff0f1;border-color:#f3c6ca}.nodes{display:grid;gap:12px}.empty{padding:38px 18px;text-align:center;color:var(--muted)}.node{padding:16px;border:1px solid var(--line);border-radius:14px}.node-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.node-name{font-size:17px;font-weight:800}.node-id{margin:2px 0 6px;color:var(--muted);font-size:12px}.pill{display:inline-flex;padding:3px 8px;border-radius:999px;background:#eef3ff;color:#3157ad;font-size:11px;font-weight:750}.meta{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}.meta div{min-width:0}.meta span{display:block;color:var(--muted);font-size:11px}.meta strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions form{margin:0}.list-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}.list-head h2{margin:0}.pagination{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;margin-top:16px}.page-link{display:inline-flex;align-items:center;justify-content:center;min-width:36px;height:36px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:#fff;color:#3157ad;font-size:13px;font-weight:700}.page-link.current{border-color:var(--blue);background:var(--blue);color:#fff}.page-link.disabled{color:#a5adbc;background:#f5f6f8}.page-gap{color:var(--muted);padding:0 3px}.login-wrap{min-height:100vh;display:grid;place-items:center;padding:20px}.login{width:min(430px,100%);padding:28px}.login .logo{margin-bottom:18px}.login h1{font-size:24px;margin-bottom:6px}.login p{color:var(--muted);margin:0 0 22px}.login .form-grid{gap:15px}.qr-wrap{text-align:center}.qr{max-width:min(420px,90vw);width:100%;height:auto;border:12px solid #fff;border-radius:18px;box-shadow:var(--shadow);image-rendering:pixelated}.back{display:inline-block;margin-bottom:16px}.danger-zone{border-color:#f0c5c8}.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.footer{color:var(--muted);text-align:center;font-size:12px;margin-top:22px}
 .inspect-hero{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:22px;margin-bottom:16px}.inspect-ip{font-size:28px;font-weight:850;letter-spacing:.2px}.inspect-status{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.status-ok{background:#e8f8f1;color:#087653}.status-warn{background:#fff5dd;color:#8a5a00}.inspect-actions{display:flex;gap:8px;flex-wrap:wrap}.inspect-actions form{margin:0}.summary-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}.summary{padding:16px}.summary span{display:block;color:var(--muted);font-size:12px}.summary strong{font-size:17px}.table-wrap{overflow-x:auto}.inspect-table{width:100%;border-collapse:collapse;min-width:760px}.inspect-table th,.inspect-table td{padding:12px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.inspect-table th{background:#f7f9fd;font-size:12px;color:#58647b}.inspect-table th:first-child,.inspect-table td:first-child{width:150px;font-weight:750;color:#354057}.inspect-table tr:last-child td{border-bottom:0}.source-state{display:inline-flex;margin-left:7px;padding:2px 7px;border-radius:999px;font-size:10px;background:#e8f8f1;color:#087653}.source-state.off{background:#fff0f1;color:#a12630}.signal-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}.chip-list{display:flex;gap:8px;flex-wrap:wrap}.signal-chip,.scene-chip{padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:#f8faff;font-size:12px}.scene-chip strong{display:block}.muted-value{color:#9aa2b2}.inspect-note{margin:14px 2px 0;color:var(--muted);font-size:12px}
+input:not([type]){width:100%;border:1px solid #ccd3df;border-radius:10px;padding:10px 11px;background:#fff;color:var(--ink);outline:none}input:not([type]):focus{border-color:#7aa2ff;box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.filter-form{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;margin-bottom:16px}
 @media(max-width:820px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.stats .stat:last-child{grid-column:1/-1}.shell{padding:20px 14px 42px}.topbar{align-items:flex-start}.meta{grid-template-columns:1fr 1fr}.summary-grid{grid-template-columns:1fr 1fr}.signal-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.topbar{display:grid}.nav{justify-content:flex-start}.stats{grid-template-columns:1fr}.stats .stat:last-child{grid-column:auto}.row2{grid-template-columns:1fr}.meta{grid-template-columns:1fr}.pad{padding:17px}.node-head{display:grid}.btn{min-height:42px}.actions{display:grid;grid-template-columns:1fr 1fr}.actions form,.actions .btn{width:100%}.inspect-hero{display:grid}.inspect-ip{font-size:23px}.summary-grid{grid-template-columns:1fr}.inspect-actions,.inspect-actions form,.inspect-actions .btn{width:100%}}
 """
@@ -475,25 +479,85 @@ def layout(content: str, csrf: str, title: str = "节点管理") -> str:
     return page(title, body)
 
 
-def dashboard(nodes: list[dict], status: dict, csrf: str, flash: tuple[str, str] | None) -> str:
+def normalized_prefix(value: str) -> str:
+    value = value.strip()
+    return value if PREFIX_RE.fullmatch(value) else ""
+
+
+def dashboard(
+    nodes: list[dict],
+    status: dict,
+    csrf: str,
+    flash: tuple[str, str] | None,
+    current_page: int = 1,
+    prefix: str = "",
+) -> str:
     alert = ""
     if flash:
         alert = f'<div class="flash {flash[0]}" role="status">{html.escape(flash[1])}</div>'
+    prefix = normalized_prefix(prefix)
+    total_nodes = len(nodes)
+    filtered_nodes = [
+        node
+        for node in nodes
+        if not prefix or str(node.get("name") or "").casefold().startswith(prefix.casefold())
+    ]
+    filtered_count = len(filtered_nodes)
+    page_count = max(1, (filtered_count + PAGE_SIZE - 1) // PAGE_SIZE)
+    current_page = max(1, min(current_page, page_count))
+    start = (current_page - 1) * PAGE_SIZE
+    visible_nodes = filtered_nodes[start : start + PAGE_SIZE]
+    page_query = {"prefix": prefix} if prefix else {}
+
+    def page_href(number: int) -> str:
+        return "/?" + urllib.parse.urlencode({**page_query, "page": number})
     cards = []
-    for node in nodes:
+    for node in visible_nodes:
         name = html.escape(str(node["name"]))
         raw_name = urllib.parse.quote(str(node["name"]), safe="")
+        remark_raw = str(node.get("remark") or "").strip()
+        display_name = html.escape(remark_raw or str(node["name"]))
+        node_id = f'<div class="node-id">节点 ID：{name}</div>' if remark_raw else ""
         upstream = html.escape(f"{node['upstream_host']}:{node['upstream_port']}")
         expected = html.escape(str(node.get("expected_exit_ip") or "未设置"))
         upstream_label = "HTTP" if node.get("upstream_type") == "http" else "SOCKS5"
         network_label = "TCP + UDP" if node.get("udp") else "TCP"
         protocol = f"{upstream_label} · {network_label}"
         cards.append(
-            f"""<article class="node"><div class="node-head"><div><div class="node-name">{name}</div><span class="pill">SS 端口 {int(node['listen_port'])}</span></div><span class="pill">{protocol}</span></div><div class="meta"><div><span>上游代理</span><strong title="{upstream}">{upstream}</strong></div><div><span>预期出口</span><strong>{expected}</strong></div><div><span>路由模式</span><strong>固定，不回落</strong></div></div><div class="actions"><form method="post" action="/health"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><button class="btn small" type="submit">检测详情</button></form><a class="btn small" href="/qr/{raw_name}">二维码</a><a class="btn small ghost" href="/edit/{raw_name}">更新上游</a><form method="post" action="/remove"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><input type="hidden" name="confirm" value="{name}"><button class="btn small danger" type="submit">删除</button></form></div></article>"""
+            f"""<article class="node"><div class="node-head"><div><div class="node-name">{display_name}</div>{node_id}<span class="pill">SS 端口 {int(node['listen_port'])}</span></div><span class="pill">{protocol}</span></div><div class="meta"><div><span>上游代理</span><strong title="{upstream}">{upstream}</strong></div><div><span>预期出口</span><strong>{expected}</strong></div><div><span>路由模式</span><strong>固定，不回落</strong></div></div><div class="actions"><form method="post" action="/health"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><button class="btn small" type="submit">检测详情</button></form><a class="btn small" href="/qr/{raw_name}">二维码</a><a class="btn small ghost" href="/remark/{raw_name}?{html.escape(urllib.parse.urlencode({**page_query, 'page': current_page}), quote=True)}">修改备注</a><a class="btn small ghost" href="/edit/{raw_name}">更新上游</a><form method="post" action="/remove"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><input type="hidden" name="confirm" value="{name}"><button class="btn small danger" type="submit">删除</button></form></div></article>"""
         )
-    nodes_html = "".join(cards) if cards else '<div class="empty">还没有节点。使用左侧表单添加第一个固定出口。</div>'
+    if cards:
+        nodes_html = "".join(cards)
+    elif prefix:
+        nodes_html = '<div class="empty">没有匹配此前缀的节点。</div>'
+    else:
+        nodes_html = '<div class="empty">还没有节点。使用左侧表单添加第一个固定出口。</div>'
+    pager = ""
+    if page_count > 1:
+        candidates = {1, page_count, current_page - 1, current_page, current_page + 1}
+        page_numbers = sorted(number for number in candidates if 1 <= number <= page_count)
+        items = []
+        if current_page > 1:
+            items.append(f'<a class="page-link" href="{html.escape(page_href(current_page - 1), quote=True)}">上一页</a>')
+        else:
+            items.append('<span class="page-link disabled">上一页</span>')
+        previous = 0
+        for number in page_numbers:
+            if previous and number > previous + 1:
+                items.append('<span class="page-gap">…</span>')
+            if number == current_page:
+                items.append(f'<span class="page-link current" aria-current="page">{number}</span>')
+            else:
+                items.append(f'<a class="page-link" href="{html.escape(page_href(number), quote=True)}">{number}</a>')
+            previous = number
+        if current_page < page_count:
+            items.append(f'<a class="page-link" href="{html.escape(page_href(current_page + 1), quote=True)}">下一页</a>')
+        else:
+            items.append('<span class="page-link disabled">下一页</span>')
+        pager = f'<nav class="pagination" aria-label="节点分页">{"".join(items)}</nav>'
     active = bool(status.get("active"))
-    content = f"""{alert}<section class="stats"><div class="card stat"><strong>{len(nodes)}</strong><span>已配置节点</span></div><div class="card stat"><strong><i class="dot{' off' if not active else ''}"></i>{'运行中' if active else '异常'}</strong><span>sing-box 服务</span></div><div class="card stat"><strong>{html.escape(str(status.get('version','unknown')))}</strong><span>核心版本</span></div></section><section class="grid"><div class="card pad"><h2>添加固定出口</h2><form method="post" action="/add" class="form-grid"><label>节点名称<input name="name" placeholder="例如 uk-01" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{{0,63}}" maxlength="64" required></label><label>上游类型<select name="upstream_type"><option value="socks">SOCKS5</option><option value="http">HTTP</option></select></label><div class="row2"><label>上游 IP 或域名<input name="upstream_host" autocomplete="off" required></label><label>端口<input type="number" name="upstream_port" min="1" max="65535" inputmode="numeric" required></label></div><label>上游用户名<input name="upstream_username" autocomplete="off"></label><label>上游密码<input type="password" name="upstream_password" autocomplete="new-password" maxlength="255" required></label><label>预期出口 IP（可选）<input name="expected_exit_ip" placeholder="用于检测出口是否变化" autocomplete="off"></label><label>指定 SS 端口（可选）<input type="number" name="listen_port" min="20000" max="39999" inputmode="numeric" placeholder="留空自动分配"></label><label class="check"><input type="checkbox" name="udp"><span>启用 UDP<br><small class="hint">仅 SOCKS5 且供应商明确支持 UDP 时开启；HTTP 不支持 UDP</small></span></label><input type="hidden" name="csrf" value="{csrf}"><button class="btn primary full" type="submit">添加并生成二维码</button></form></div><div class="card pad"><h2>节点列表</h2><div class="nodes">{nodes_html}</div></div></section>"""
+    count_text = f"筛选到 {filtered_count}/{total_nodes} 个" if prefix else f"共 {total_nodes} 个"
+    content = f"""{alert}<section class="stats"><div class="card stat"><strong>{total_nodes}</strong><span>已配置节点</span></div><div class="card stat"><strong><i class="dot{' off' if not active else ''}"></i>{'运行中' if active else '异常'}</strong><span>sing-box 服务</span></div><div class="card stat"><strong>{html.escape(str(status.get('version','unknown')))}</strong><span>核心版本</span></div></section><section class="grid"><div class="card pad"><h2>添加固定出口</h2><form method="post" action="/add" class="form-grid"><label>节点名称<input name="name" placeholder="例如 jp-01（仅英文、数字）" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{{0,63}}" maxlength="64" required></label><label>中文备注（可选）<input name="remark" placeholder="例如：日本东京 · 店铺 A" maxlength="80" autocomplete="off"></label><label>上游类型<select name="upstream_type"><option value="socks">SOCKS5</option><option value="http">HTTP</option></select></label><div class="row2"><label>上游 IP 或域名<input name="upstream_host" autocomplete="off" required></label><label>端口<input type="number" name="upstream_port" min="1" max="65535" inputmode="numeric" required></label></div><label>上游用户名<input name="upstream_username" autocomplete="off"></label><label>上游密码<input type="password" name="upstream_password" autocomplete="new-password" maxlength="255" required></label><label>预期出口 IP（可选）<input name="expected_exit_ip" placeholder="用于检测出口是否变化" autocomplete="off"></label><label>指定 SS 端口（可选）<input type="number" name="listen_port" min="20000" max="39999" inputmode="numeric" placeholder="留空自动分配"></label><label class="check"><input type="checkbox" name="udp"><span>启用 UDP<br><small class="hint">仅 SOCKS5 且供应商明确支持 UDP 时开启；HTTP 不支持 UDP</small></span></label><input type="hidden" name="csrf" value="{csrf}"><button class="btn primary full" type="submit">添加并生成二维码</button></form></div><div class="card pad"><div class="list-head"><h2>节点列表</h2><span class="hint">{count_text} · 第 {current_page}/{page_count} 页</span></div><form method="get" action="/" class="filter-form"><input type="text" name="prefix" value="{html.escape(prefix, quote=True)}" maxlength="64" pattern="[A-Za-z0-9_.-]*" placeholder="按节点 ID 前缀筛选，例如 jp-"><button class="btn small" type="submit">筛选</button>{'<a class="btn small ghost" href="/">清除</a>' if prefix else ''}</form><div class="nodes">{nodes_html}</div>{pager}</div></section>"""
     return layout(content, csrf)
 
 
@@ -603,6 +667,20 @@ def edit_page(node: dict, csrf: str) -> str:
     http_selected = " selected" if upstream_type == "http" else ""
     content = f"""<a class="back" href="/">← 返回节点列表</a><section class="card pad"><h2>更新 {name} 的上游</h2><p class="hint">SS 端口和二维码保持不变。用户名和密码需要重新输入。</p><form method="post" action="/update" class="form-grid"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><label>上游类型<select name="upstream_type"><option value="socks"{socks_selected}>SOCKS5</option><option value="http"{http_selected}>HTTP</option></select></label><div class="row2"><label>上游 IP 或域名<input name="upstream_host" value="{host}" required></label><label>端口<input type="number" name="upstream_port" value="{int(node['upstream_port'])}" min="1" max="65535" required></label></div><label>上游用户名<input name="upstream_username" autocomplete="off"></label><label>新的上游密码<input type="password" name="upstream_password" autocomplete="new-password" maxlength="255" required></label><label>预期出口 IP（可选）<input name="expected_exit_ip" value="{expected}"></label><label class="check"><input type="checkbox" name="udp"{checked}><span>启用 UDP<br><small class="hint">仅 SOCKS5 且供应商明确支持 UDP 时开启；HTTP 不支持 UDP</small></span></label><button class="btn primary" type="submit">保存更新</button></form></section>"""
     return layout(content, csrf, title="更新节点")
+
+
+def remark_page(node: dict, csrf: str, return_page: int = 1, return_prefix: str = "") -> str:
+    name_raw = str(node["name"])
+    name = html.escape(name_raw)
+    remark = html.escape(str(node.get("remark") or ""), quote=True)
+    return_page = max(1, return_page)
+    return_prefix = normalized_prefix(return_prefix)
+    back_query = urllib.parse.urlencode(
+        {key: value for key, value in {"page": return_page, "prefix": return_prefix}.items() if value}
+    )
+    back_href = "/?" + back_query
+    content = f"""<a class="back" href="{html.escape(back_href, quote=True)}">← 返回节点列表</a><section class="card pad"><h2>修改 {name} 的备注</h2><p class="hint">备注可以使用中文，仅用于管理页面显示；节点端口、密码和二维码都不会改变。</p><form method="post" action="/remark" class="form-grid"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><input type="hidden" name="page" value="{return_page}"><input type="hidden" name="prefix" value="{html.escape(return_prefix, quote=True)}"><label>中文备注<input type="text" name="remark" value="{remark}" maxlength="80" placeholder="例如：日本东京 · 店铺 A" autofocus></label><span class="hint">最多 80 个字符；清空后将恢复显示节点 ID。</span><button class="btn primary" type="submit">保存备注</button></form></section>"""
+    return layout(content, csrf, title="修改节点备注")
 
 
 def password_page(csrf: str, error: str = "") -> str:
@@ -737,6 +815,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+        try:
+            requested_page = max(1, int(urllib.parse.parse_qs(parsed.query).get("page", ["1"])[-1]))
+        except (TypeError, ValueError):
+            requested_page = 1
+        requested_prefix = normalized_prefix(
+            urllib.parse.parse_qs(parsed.query).get("prefix", [""])[-1]
+        )
         if path == "/healthz":
             self.data(b"ok\n", "text/plain; charset=utf-8")
             return
@@ -777,7 +862,10 @@ class Handler(BaseHTTPRequestHandler):
                 if morsel:
                     flash = read_flash(morsel.value)
                     clear.append(f"{FLASH_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
-                self.html(dashboard(nodes, status, csrf, flash), cookies=clear)
+                self.html(
+                    dashboard(nodes, status, csrf, flash, requested_page, requested_prefix),
+                    cookies=clear,
+                )
                 return
             if path == "/password":
                 self.html(password_page(csrf))
@@ -791,6 +879,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not node:
                     raise PanelError("节点不存在")
                 self.html(edit_page(node, csrf))
+                return
+            if path.startswith("/remark/"):
+                name = urllib.parse.unquote(path[len("/remark/") :])
+                if not NAME_RE.fullmatch(name):
+                    raise PanelError("无效节点名称")
+                nodes = call_helper("list")["nodes"]
+                node = next((item for item in nodes if item["name"] == name), None)
+                if not node:
+                    raise PanelError("节点不存在")
+                self.html(remark_page(node, csrf, requested_page, requested_prefix))
                 return
             if path.startswith("/qr/") and path.endswith(".png"):
                 name = urllib.parse.unquote(path[len("/qr/") : -len(".png")])
@@ -893,11 +991,28 @@ class Handler(BaseHTTPRequestHandler):
                     "expected_exit_ip": form.get("expected_exit_ip", "").strip(),
                     "udp": form.get("udp") == "on",
                 }
-                if path == "/add" and form.get("listen_port", "").strip():
-                    payload["listen_port"] = form["listen_port"].strip()
+                if path == "/add":
+                    payload["remark"] = form.get("remark", "").strip()
+                    if form.get("listen_port", "").strip():
+                        payload["listen_port"] = form["listen_port"].strip()
                 result = call_helper("add" if path == "/add" else "update", payload)
                 message = "节点已添加并生成独立二维码" if path == "/add" else "上游已更新，原二维码保持不变"
                 self.flash_redirect("ok", message)
+                return
+            if path == "/remark":
+                name = form.get("name", "")
+                if not NAME_RE.fullmatch(name):
+                    raise PanelError("无效节点名称")
+                call_helper("remark", {"name": name, "remark": form.get("remark", "").strip()})
+                try:
+                    return_page = max(1, int(form.get("page", "1")))
+                except ValueError:
+                    return_page = 1
+                return_prefix = normalized_prefix(form.get("prefix", ""))
+                return_query = urllib.parse.urlencode(
+                    {key: value for key, value in {"page": return_page, "prefix": return_prefix}.items() if value}
+                )
+                self.flash_redirect("ok", "节点备注已保存", location="/?" + return_query)
                 return
             if path == "/health":
                 name = form.get("name", "")

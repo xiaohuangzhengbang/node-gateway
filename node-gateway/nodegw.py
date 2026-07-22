@@ -35,6 +35,8 @@ SERVICE = "sing-box.service"
 PORT_MIN = 20000
 PORT_MAX = 39999
 NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
+REMARK_MAX_CHARS = 80
+REMARK_MAX_BYTES = 240
 
 
 class NodegwError(RuntimeError):
@@ -324,8 +326,20 @@ def validate_common(args) -> None:
         raise NodegwError("HTTP upstreams do not support UDP; disable --udp")
 
 
+def validated_remark(value: str) -> str:
+    if not isinstance(value, str):
+        raise NodegwError("remark must be text")
+    value = value.strip()
+    if len(value) > REMARK_MAX_CHARS or len(value.encode("utf-8")) > REMARK_MAX_BYTES:
+        raise NodegwError("remark cannot exceed 80 characters or 240 UTF-8 bytes")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise NodegwError("remark cannot contain control characters")
+    return value
+
+
 def cmd_add(args) -> None:
     validate_common(args)
+    remark = validated_remark(args.remark)
     password = read_secret(args)
     with locked():
         old_state = load_state()
@@ -334,6 +348,7 @@ def cmd_add(args) -> None:
         new_state = copy.deepcopy(old_state)
         node = {
             "name": args.name,
+            "remark": remark,
             "listen_port": select_port(old_state, args.listen_port, args.udp),
             "ss_method": "aes-256-gcm",
             "ss_password": secrets.token_urlsafe(24),
@@ -358,6 +373,18 @@ def cmd_add(args) -> None:
     print(f"Added {node['name']} on Shadowsocks port {node['listen_port']} (UDP={'on' if node['udp'] else 'off'})")
     print(f"QR: {qr_path}")
     print("Run: nodegw show " + node["name"])
+
+
+def cmd_remark(args) -> None:
+    if not NAME_RE.fullmatch(args.name):
+        raise NodegwError("name must use 1-64 letters, digits, dot, underscore, or hyphen")
+    remark = validated_remark(args.text)
+    with locked():
+        state = load_state()
+        node = get_node(state, args.name)
+        node["remark"] = remark
+        atomic_json(STATE_FILE, state)
+    print(f"Updated remark for {args.name}")
 
 
 def cmd_update(args) -> None:
@@ -420,10 +447,10 @@ def cmd_list(_args) -> None:
     if not state["nodes"]:
         print("No nodes configured")
         return
-    print("NAME\tSS_PORT\tTYPE\tUPSTREAM\tUDP\tEXPECTED_EXIT")
+    print("NAME\tREMARK\tSS_PORT\tTYPE\tUPSTREAM\tUDP\tEXPECTED_EXIT")
     for node in state["nodes"]:
         print(
-            f"{node['name']}\t{node['listen_port']}\t"
+            f"{node['name']}\t{node.get('remark') or '-'}\t{node['listen_port']}\t"
             f"{node.get('upstream_type', 'socks')}\t"
             f"{node['upstream_host']}:{node['upstream_port']}\t"
             f"{'on' if node.get('udp') else 'off'}\t{node.get('expected_exit_ip') or '-'}"
@@ -703,6 +730,7 @@ def parser() -> argparse.ArgumentParser:
     add = sub.add_parser("add", help="create one SS node bound to one SOCKS5 or HTTP upstream")
     add_upstream_args(add)
     add.add_argument("--listen-port", type=int)
+    add.add_argument("--remark", default="", help="optional display remark, including Chinese text")
     add.set_defaults(func=cmd_add)
     update = sub.add_parser("update", help="replace an upstream while keeping the SS link unchanged")
     add_upstream_args(update)
@@ -710,6 +738,10 @@ def parser() -> argparse.ArgumentParser:
     remove = sub.add_parser("remove", help="remove a node and its firewall rules")
     remove.add_argument("name")
     remove.set_defaults(func=cmd_remove)
+    remark = sub.add_parser("remark", help="set or clear a node display remark")
+    remark.add_argument("name")
+    remark.add_argument("--text", required=True)
+    remark.set_defaults(func=cmd_remark)
     listing = sub.add_parser("list", help="list nodes without secrets")
     listing.set_defaults(func=cmd_list)
     show = sub.add_parser("show", help="show a node URI and regenerate its private QR")

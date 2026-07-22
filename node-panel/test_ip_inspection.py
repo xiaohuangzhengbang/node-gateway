@@ -41,6 +41,22 @@ window.loc = `日本 东京都 东京`;
 
 
 class InspectionTests(unittest.TestCase):
+    @staticmethod
+    def sample_nodes(count):
+        return [
+            {
+                "name": f"node-{number:02d}",
+                "remark": f"客户 {number:02d}",
+                "listen_port": 20000 + number,
+                "upstream_type": "socks",
+                "upstream_host": "203.0.113.10",
+                "upstream_port": 1080,
+                "expected_exit_ip": "203.0.113.10",
+                "udp": False,
+            }
+            for number in range(1, count + 1)
+        ]
+
     def test_health_output_ip(self):
         self.assertEqual(
             panel.observed_ip_from_health({"message": "OK JP-1: exit 203.0.113.10 (expected)"}),
@@ -128,6 +144,65 @@ class InspectionTests(unittest.TestCase):
         for provider in ("ping0.cc", "ipapi.is", "ipwho.is"):
             self.assertIn(provider, rendered.lower())
         self.assertNotIn("Whoer", rendered)
+
+    def test_dashboard_paginates_nodes_and_keeps_total_count(self):
+        rendered = panel.dashboard(
+            self.sample_nodes(25),
+            {"active": True, "version": "1.13.12"},
+            "csrf",
+            None,
+            current_page=2,
+        )
+        self.assertIn("客户 11", rendered)
+        self.assertIn("客户 20", rendered)
+        self.assertNotIn("客户 10", rendered)
+        self.assertNotIn("客户 21", rendered)
+        self.assertIn("第 2/3 页", rendered)
+        self.assertIn("已配置节点", rendered)
+        self.assertIn("<strong>25</strong>", rendered)
+        self.assertIn('/?page=3', rendered)
+
+    def test_dashboard_escapes_chinese_remark(self):
+        nodes = self.sample_nodes(1)
+        nodes[0]["remark"] = "<运营 & 甲>"
+        rendered = panel.dashboard(nodes, {"active": True, "version": "test"}, "csrf", None)
+        self.assertIn("&lt;运营 &amp; 甲&gt;", rendered)
+        self.assertNotIn("<运营 & 甲>", rendered)
+
+    def test_dashboard_filters_by_node_prefix_and_preserves_it_in_pagination(self):
+        nodes = self.sample_nodes(3)
+        nodes.extend(
+            {
+                "name": f"jp-{number:02d}",
+                "remark": f"日本节点 {number:02d}",
+                "listen_port": 21000 + number,
+                "upstream_type": "socks",
+                "upstream_host": "203.0.113.10",
+                "upstream_port": 1080,
+                "expected_exit_ip": "203.0.113.10",
+                "udp": False,
+            }
+            for number in range(1, 16)
+        )
+        rendered = panel.dashboard(
+            nodes,
+            {"active": True, "version": "test"},
+            "csrf",
+            None,
+            current_page=2,
+            prefix="JP-",
+        )
+        self.assertIn("日本节点 11", rendered)
+        self.assertIn("日本节点 15", rendered)
+        self.assertNotIn("日本节点 10", rendered)
+        self.assertNotIn("客户 01", rendered)
+        self.assertIn("筛选到 15/18 个", rendered)
+        self.assertIn('value="JP-"', rendered)
+        self.assertIn("prefix=JP-&amp;page=1", rendered)
+        self.assertIn("/remark/jp-11?prefix=JP-&amp;page=2", rendered)
+
+    def test_invalid_prefix_is_ignored(self):
+        self.assertEqual(panel.normalized_prefix("../jp"), "")
 
 
 if __name__ == "__main__":

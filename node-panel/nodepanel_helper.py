@@ -17,6 +17,8 @@ NODEGW = "/usr/local/sbin/nodegw"
 STATE_FILE = Path("/etc/node-gateway/nodes.json")
 QR_DIR = Path("/var/lib/node-gateway/qrcodes")
 NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
+REMARK_MAX_CHARS = 80
+REMARK_MAX_BYTES = 240
 MAX_INPUT = 16 * 1024
 
 
@@ -49,6 +51,18 @@ def name_from(payload: dict) -> str:
     return name
 
 
+def remark_from(payload: dict) -> str:
+    remark = payload.get("remark", "")
+    if not isinstance(remark, str):
+        raise HelperError("invalid node remark")
+    remark = remark.strip()
+    if len(remark) > REMARK_MAX_CHARS or len(remark.encode("utf-8")) > REMARK_MAX_BYTES:
+        raise HelperError("node remark is too long")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in remark):
+        raise HelperError("node remark contains control characters")
+    return remark
+
+
 def state() -> dict:
     try:
         with STATE_FILE.open("r", encoding="utf-8") as handle:
@@ -73,6 +87,7 @@ def safe_nodes() -> list[dict]:
         result.append(
             {
                 "name": node["name"],
+                "remark": node.get("remark", ""),
                 "listen_port": int(node["listen_port"]),
                 "upstream_type": node.get("upstream_type", "socks"),
                 "upstream_host": node["upstream_host"],
@@ -117,11 +132,13 @@ def validated_upstream(payload: dict, action: str) -> tuple[list[str], str]:
         "expected_exit_ip",
         "udp",
         "listen_port",
+        "remark",
     }
     unknown = set(payload) - allowed
     if unknown:
         raise HelperError("request contains unsupported fields")
     name = name_from(payload)
+    remark = remark_from(payload)
     upstream_type = payload.get("upstream_type", "socks")
     host = payload.get("upstream_host", "")
     username = payload.get("upstream_username", "")
@@ -178,6 +195,8 @@ def validated_upstream(payload: dict, action: str) -> tuple[list[str], str]:
         if not 20000 <= listen_port <= 39999:
             raise HelperError("Shadowsocks port must be in 20000-39999")
         argv.extend(["--listen-port", str(listen_port)])
+    if action == "add":
+        argv.extend(["--remark", remark])
     return argv, password
 
 
@@ -221,6 +240,18 @@ def command_mutate(action: str) -> int:
     payload = read_payload()
     argv, password = validated_upstream(payload, action)
     output = run_nodegw(argv, password=password)
+    print(json.dumps({"ok": True, "message": output}, ensure_ascii=False))
+    return 0
+
+
+def command_remark() -> int:
+    payload = read_payload()
+    if set(payload) != {"name", "remark"}:
+        raise HelperError("request contains unsupported fields")
+    name = name_from(payload)
+    remark = remark_from(payload)
+    find_node(name)
+    output = run_nodegw(["remark", name, "--text", remark], timeout=15)
     print(json.dumps({"ok": True, "message": output}, ensure_ascii=False))
     return 0
 
@@ -301,6 +332,8 @@ def main() -> int:
             return command_status()
         if action in {"add", "update"}:
             return command_mutate(action)
+        if action == "remark":
+            return command_remark()
         if action in {"remove", "health"}:
             return command_named(action)
         if action == "profile":
