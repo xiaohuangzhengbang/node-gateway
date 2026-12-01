@@ -2,3 +2,9 @@ __pycache__/
 *.py[cod]
 .DS_Store
 node-panel/qa/
+.live/
+nodes.json
+hysteria2.json
+auth.json
+session.key
+*.pem

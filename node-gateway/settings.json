@@ -1,3 +1,6 @@
 {
-  "public_host": "nodes.huang-ai.com"
+  "public_host": "nodes.example.com",
+  "stable_ws_path": "",
+  "hysteria2_enabled": false,
+  "hysteria2_port": 443
 }

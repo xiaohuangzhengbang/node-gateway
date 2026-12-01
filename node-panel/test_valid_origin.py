@@ -12,8 +12,8 @@ from pathlib import Path
 
 TEST_DATA = tempfile.TemporaryDirectory()
 os.environ.setdefault("NODEPANEL_DATA_DIR", TEST_DATA.name)
-SERVER_DIR = Path("/opt/node-panel")
-sys.path.insert(0, str(SERVER_DIR if SERVER_DIR.exists() else Path(__file__).resolve().parent))
+os.environ["NODEPANEL_PUBLIC_ORIGIN"] = "https://nodes.example.com"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nodepanel import Handler  # noqa: E402
 
 
@@ -28,7 +28,7 @@ def request_headers(**values: str) -> Handler:
 
 class ValidOriginTests(unittest.TestCase):
     def test_accepts_exact_public_origin(self) -> None:
-        handler = request_headers(Origin="https://nodes.huang-ai.com")
+        handler = request_headers(Origin="https://nodes.example.com")
         self.assertTrue(handler.valid_origin())
 
     def test_rejects_cross_site_origin(self) -> None:
@@ -37,20 +37,20 @@ class ValidOriginTests(unittest.TestCase):
 
     def test_accepts_same_origin_fetch_metadata_fallback(self) -> None:
         handler = request_headers(
-            Host="nodes.huang-ai.com",
+            Host="nodes.example.com",
             Sec_Fetch_Site="same-origin",
         )
         self.assertTrue(handler.valid_origin())
 
     def test_rejects_cross_site_fetch_metadata(self) -> None:
         handler = request_headers(
-            Host="nodes.huang-ai.com",
+            Host="nodes.example.com",
             Sec_Fetch_Site="cross-site",
         )
         self.assertFalse(handler.valid_origin())
 
     def test_rejects_missing_origin_and_fetch_metadata(self) -> None:
-        handler = request_headers(Host="nodes.huang-ai.com")
+        handler = request_headers(Host="nodes.example.com")
         self.assertFalse(handler.valid_origin())
 
 

@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import html
+import importlib.util
 import ipaddress
 import json
 import os
@@ -24,10 +25,31 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+try:
+    from nodepanel_hy2 import SpeedJobs, hy2_section, speed_content, speed_csp
+except ModuleNotFoundError as exc:
+    if exc.name != "nodepanel_hy2":
+        raise
+    # The service runs Python -I, which deliberately omits the script directory.
+    # Load only the root-owned sibling rather than widening the import search path.
+    _hy2_spec = importlib.util.spec_from_file_location(
+        "nodepanel_hy2", Path(__file__).resolve().with_name("nodepanel_hy2.py"),
+    )
+    if _hy2_spec is None or _hy2_spec.loader is None:
+        raise RuntimeError("optional-entry module is unavailable") from exc
+    _hy2_module = importlib.util.module_from_spec(_hy2_spec)
+    _hy2_spec.loader.exec_module(_hy2_module)
+    SpeedJobs = _hy2_module.SpeedJobs
+    hy2_section = _hy2_module.hy2_section
+    speed_content = _hy2_module.speed_content
+    speed_csp = _hy2_module.speed_csp
+
 
 HOST = "127.0.0.1"
 PORT = 17890
-PUBLIC_ORIGIN = os.environ.get("NODEPANEL_PUBLIC_ORIGIN", "https://nodes.huang-ai.com")
+PUBLIC_ORIGIN = os.environ.get("NODEPANEL_PUBLIC_ORIGIN", "https://nodes.example.com")
+SITE_NAME = os.environ.get("NODEPANEL_SITE_NAME", "节点网关").strip() or "节点网关"
+SITE_LOGO = os.environ.get("NODEPANEL_SITE_LOGO", "NG").strip() or "NG"
 DATA_DIR = Path(os.environ.get("NODEPANEL_DATA_DIR", "/var/lib/node-panel"))
 AUTH_FILE = DATA_DIR / "auth.json"
 SECRET_FILE = DATA_DIR / "session.key"
@@ -48,6 +70,7 @@ LOOKUP_CACHE_TTL = 10 * 60
 LOOKUP_MAX_BYTES = 512 * 1024
 LOOKUP_CACHE: dict[str, tuple[float, list[dict]]] = {}
 LOOKUP_CACHE_LOCK = threading.Lock()
+SPEED_JOBS = SpeedJobs()
 
 
 class PanelError(RuntimeError):
@@ -285,7 +308,14 @@ def _location(parts: list[object]) -> str:
     return " · ".join(seen)
 
 
-def _source_a(ip: str, markup: str | None = None, fallback: dict | None = None) -> dict:
+def _source_a(
+    ip: str,
+    markup: str | None = None,
+    fallback: dict | None = None,
+    *,
+    direct_retry: bool = True,
+) -> dict:
+    supplied_markup = markup is not None
     if markup is None:
         try:
             markup = _fetch_url("https://ping0.cc/ip/" + urllib.parse.quote(ip, safe=""))
@@ -342,15 +372,25 @@ def _source_a(ip: str, markup: str | None = None, fallback: dict | None = None) 
                 result["signals"].append("Ping0 免费接口基础数据")
     if not any((location, asn, result["company"])):
         if not any((result["location"], result["asn"], result["company"])):
+            if supplied_markup and direct_retry:
+                direct = _fetch_url("https://ping0.cc/ip/" + urllib.parse.quote(ip, safe=""))
+                return _source_a(ip, direct, fallback, direct_retry=False)
             raise ValueError("unrecognized response")
     return result
 
 
 def _source_b(ip: str) -> dict:
     data = _fetch_url("https://api.ipapi.is?q=" + urllib.parse.quote(ip, safe=""), json_response=True)
-    location = data.get("location") or {}
-    asn_data = data.get("asn") or {}
-    company = data.get("company") or {}
+    location = data.get("location") if isinstance(data.get("location"), dict) else {
+        "country": data.get("country"),
+        "state": data.get("region"),
+        "city": data.get("city"),
+        "country_code": data.get("country_code"),
+        "longitude": data.get("lon"),
+        "latitude": data.get("lat"),
+    }
+    asn_data = data.get("asn") if isinstance(data.get("asn"), dict) else {"asn": data.get("asn")}
+    company = data.get("company") if isinstance(data.get("company"), dict) else {"name": data.get("company")}
     flags = {
         "数据中心": data.get("is_datacenter"),
         "代理": data.get("is_proxy"),
@@ -447,6 +487,7 @@ CSS = """
 .inspect-hero{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:22px;margin-bottom:16px}.inspect-ip{font-size:28px;font-weight:850;letter-spacing:.2px}.inspect-status{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.status-ok{background:#e8f8f1;color:#087653}.status-warn{background:#fff5dd;color:#8a5a00}.inspect-actions{display:flex;gap:8px;flex-wrap:wrap}.inspect-actions form{margin:0}.summary-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}.summary{padding:16px}.summary span{display:block;color:var(--muted);font-size:12px}.summary strong{font-size:17px}.table-wrap{overflow-x:auto}.inspect-table{width:100%;border-collapse:collapse;min-width:760px}.inspect-table th,.inspect-table td{padding:12px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.inspect-table th{background:#f7f9fd;font-size:12px;color:#58647b}.inspect-table th:first-child,.inspect-table td:first-child{width:150px;font-weight:750;color:#354057}.inspect-table tr:last-child td{border-bottom:0}.source-state{display:inline-flex;margin-left:7px;padding:2px 7px;border-radius:999px;font-size:10px;background:#e8f8f1;color:#087653}.source-state.off{background:#fff0f1;color:#a12630}.signal-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}.chip-list{display:flex;gap:8px;flex-wrap:wrap}.signal-chip,.scene-chip{padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:#f8faff;font-size:12px}.scene-chip strong{display:block}.muted-value{color:#9aa2b2}.inspect-note{margin:14px 2px 0;color:var(--muted);font-size:12px}
 input:not([type]){width:100%;border:1px solid #ccd3df;border-radius:10px;padding:10px 11px;background:#fff;color:var(--ink);outline:none}input:not([type]):focus{border-color:#7aa2ff;box-shadow:0 0 0 3px rgba(37,99,235,.12)}
 .filter-form{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;margin-bottom:16px}
+.uri-panel{max-width:720px;margin:24px auto 0;padding:18px;border:1px solid var(--line);border-radius:14px;background:#f8faff;text-align:left}.uri-panel h3{margin:0 0 6px;font-size:16px}.uri-field{display:grid;gap:8px;margin-top:12px}.uri-field input{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.uri-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 @media(max-width:820px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.stats .stat:last-child{grid-column:1/-1}.shell{padding:20px 14px 42px}.topbar{align-items:flex-start}.meta{grid-template-columns:1fr 1fr}.summary-grid{grid-template-columns:1fr 1fr}.signal-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.topbar{display:grid}.nav{justify-content:flex-start}.stats{grid-template-columns:1fr}.stats .stat:last-child{grid-column:auto}.row2{grid-template-columns:1fr}.meta{grid-template-columns:1fr}.pad{padding:17px}.node-head{display:grid}.btn{min-height:42px}.actions{display:grid;grid-template-columns:1fr 1fr}.actions form,.actions .btn{width:100%}.inspect-hero{display:grid}.inspect-ip{font-size:23px}.summary-grid{grid-template-columns:1fr}.inspect-actions,.inspect-actions form,.inspect-actions .btn{width:100%}}
 """
@@ -454,12 +495,12 @@ input:not([type]){width:100%;border:1px solid #ccd3df;border-radius:10px;padding
 
 def page(title: str, body: str, *, login: bool = False) -> str:
     content = f'<main class="login-wrap">{body}</main>' if login else body
-    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)} · 节点网关</title><style>{CSS}</style></head><body>{content}</body></html>"""
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)} · {html.escape(SITE_NAME)}</title><style>{CSS}</style></head><body>{content}</body></html>"""
 
 
 def login_page(error: str = "") -> str:
     alert = f'<div class="flash error" role="alert">{html.escape(error)}</div>' if error else ""
-    body = f"""<section class="card login"><div class="logo">NG</div><h1>节点网关</h1><p>登录后管理独立出口节点和二维码。</p>{alert}<form method="post" action="/login" class="form-grid"><label>用户名<input name="username" value="admin" autocomplete="username" required></label><label>密码<input type="password" name="password" autocomplete="current-password" required></label><button class="btn primary full" type="submit">登录</button></form></section>"""
+    body = f"""<section class="card login"><div class="logo">{html.escape(SITE_LOGO)}</div><h1>{html.escape(SITE_NAME)}</h1><p>登录后管理独立出口节点和二维码。</p>{alert}<form method="post" action="/login" class="form-grid"><label>用户名<input name="username" value="admin" autocomplete="username" readonly aria-readonly="true" required></label><label>密码<input type="password" name="password" autocomplete="current-password" autofocus required></label><button class="btn primary full" type="submit">登录</button></form></section>"""
     return page("登录", body, login=True)
 
 
@@ -474,9 +515,10 @@ def public_setup_required() -> str:
     return page("等待初始化", body, login=True)
 
 
-def layout(content: str, csrf: str, title: str = "节点管理") -> str:
-    body = f"""<div class="shell"><header class="topbar"><div class="brand"><div class="logo">NG</div><div><h1>{html.escape(title)}</h1><div class="subtitle">一个入口对应一个固定出口</div></div></div><nav class="nav"><a class="btn ghost small" href="/">节点</a><a class="btn ghost small" href="/password">修改密码</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{csrf}"><button class="btn ghost small" type="submit">退出</button></form></nav></header>{content}<div class="footer">Node Gateway · 仅保存管理所需信息</div></div>"""
-    return page(title, body)
+def layout(content: str, csrf: str, title: str | None = None) -> str:
+    heading = title or SITE_NAME
+    body = f"""<div class="shell"><header class="topbar"><div class="brand"><div class="logo">{html.escape(SITE_LOGO)}</div><div><h1>{html.escape(heading)}</h1><div class="subtitle">一个入口对应一个固定出口</div></div></div><nav class="nav"><a class="btn ghost small" href="/">节点</a><a class="btn ghost small" href="/password">修改密码</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{csrf}"><button class="btn ghost small" type="submit">退出</button></form></nav></header>{content}<div class="footer">{html.escape(SITE_NAME)} · 仅保存管理所需信息</div></div>"""
+    return page(heading, body)
 
 
 def normalized_prefix(value: str) -> str:
@@ -518,13 +560,16 @@ def dashboard(
         remark_raw = str(node.get("remark") or "").strip()
         display_name = html.escape(remark_raw or str(node["name"]))
         node_id = f'<div class="node-id">节点 ID：{name}</div>' if remark_raw else ""
-        upstream = html.escape(f"{node['upstream_host']}:{node['upstream_port']}")
-        expected = html.escape(str(node.get("expected_exit_ip") or "未设置"))
-        upstream_label = "HTTP" if node.get("upstream_type") == "http" else "SOCKS5"
+        is_direct = node.get("upstream_type") == "direct"
+        upstream = "香港本机直出" if is_direct else html.escape(f"{node['upstream_host']}:{node['upstream_port']}")
+        expected_raw = str(node.get("expected_exit_ip") or "").strip()
+        expected = html.escape(expected_raw or "未设置")
+        route_mode = "固定，不回落" if expected_raw else "隔离：未设置预期出口"
+        upstream_label = "香港直连 · 数据中心IP" if is_direct else ("HTTP" if node.get("upstream_type") == "http" else "SOCKS5")
         network_label = "TCP + UDP" if node.get("udp") else "TCP"
         protocol = f"{upstream_label} · {network_label}"
         cards.append(
-            f"""<article class="node"><div class="node-head"><div><div class="node-name">{display_name}</div>{node_id}<span class="pill">SS 端口 {int(node['listen_port'])}</span></div><span class="pill">{protocol}</span></div><div class="meta"><div><span>上游代理</span><strong title="{upstream}">{upstream}</strong></div><div><span>预期出口</span><strong>{expected}</strong></div><div><span>路由模式</span><strong>固定，不回落</strong></div></div><div class="actions"><form method="post" action="/health"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><button class="btn small" type="submit">检测详情</button></form><a class="btn small" href="/qr/{raw_name}">二维码</a><a class="btn small ghost" href="/remark/{raw_name}?{html.escape(urllib.parse.urlencode({**page_query, 'page': current_page}), quote=True)}">修改备注</a><a class="btn small ghost" href="/edit/{raw_name}">更新上游</a><form method="post" action="/remove"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><input type="hidden" name="confirm" value="{name}"><button class="btn small danger" type="submit">删除</button></form></div></article>"""
+            f"""<article class="node"><div class="node-head"><div><div class="node-name">{display_name}</div>{node_id}<span class="pill">SS 端口 {int(node['listen_port'])}</span></div><span class="pill">{protocol}</span></div><div class="meta"><div><span>上游代理</span><strong title="{upstream}">{upstream}</strong></div><div><span>预期出口</span><strong>{expected}</strong></div><div><span>路由模式</span><strong>{route_mode}</strong></div></div><div class="actions"><form method="post" action="/health"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><button class="btn small" type="submit">检测详情</button></form><a class="btn small" href="/qr/{raw_name}">二维码</a><a class="btn small ghost" href="/speed/{raw_name}?server_id=hk">测速</a><a class="btn small ghost" href="/remark/{raw_name}?{html.escape(urllib.parse.urlencode({**page_query, 'page': current_page}), quote=True)}">修改备注</a><a class="btn small ghost" href="/edit/{raw_name}">更新上游</a><form method="post" action="/remove"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><input type="hidden" name="confirm" value="{name}"><button class="btn small danger" type="submit">删除</button></form></div></article>"""
         )
     if cards:
         nodes_html = "".join(cards)
@@ -557,7 +602,7 @@ def dashboard(
         pager = f'<nav class="pagination" aria-label="节点分页">{"".join(items)}</nav>'
     active = bool(status.get("active"))
     count_text = f"筛选到 {filtered_count}/{total_nodes} 个" if prefix else f"共 {total_nodes} 个"
-    content = f"""{alert}<section class="stats"><div class="card stat"><strong>{total_nodes}</strong><span>已配置节点</span></div><div class="card stat"><strong><i class="dot{' off' if not active else ''}"></i>{'运行中' if active else '异常'}</strong><span>sing-box 服务</span></div><div class="card stat"><strong>{html.escape(str(status.get('version','unknown')))}</strong><span>核心版本</span></div></section><section class="grid"><div class="card pad"><h2>添加固定出口</h2><form method="post" action="/add" class="form-grid"><label>节点名称<input name="name" placeholder="例如 jp-01（仅英文、数字）" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{{0,63}}" maxlength="64" required></label><label>中文备注（可选）<input name="remark" placeholder="例如：日本东京 · 店铺 A" maxlength="80" autocomplete="off"></label><label>上游类型<select name="upstream_type"><option value="socks">SOCKS5</option><option value="http">HTTP</option></select></label><div class="row2"><label>上游 IP 或域名<input name="upstream_host" autocomplete="off" required></label><label>端口<input type="number" name="upstream_port" min="1" max="65535" inputmode="numeric" required></label></div><label>上游用户名<input name="upstream_username" autocomplete="off"></label><label>上游密码<input type="password" name="upstream_password" autocomplete="new-password" maxlength="255" required></label><label>预期出口 IP（可选）<input name="expected_exit_ip" placeholder="用于检测出口是否变化" autocomplete="off"></label><label>指定 SS 端口（可选）<input type="number" name="listen_port" min="20000" max="39999" inputmode="numeric" placeholder="留空自动分配"></label><label class="check"><input type="checkbox" name="udp"><span>启用 UDP<br><small class="hint">仅 SOCKS5 且供应商明确支持 UDP 时开启；HTTP 不支持 UDP</small></span></label><input type="hidden" name="csrf" value="{csrf}"><button class="btn primary full" type="submit">添加并生成二维码</button></form></div><div class="card pad"><div class="list-head"><h2>节点列表</h2><span class="hint">{count_text} · 第 {current_page}/{page_count} 页</span></div><form method="get" action="/" class="filter-form"><input type="text" name="prefix" value="{html.escape(prefix, quote=True)}" maxlength="64" pattern="[A-Za-z0-9_.-]*" placeholder="按节点 ID 前缀筛选，例如 jp-"><button class="btn small" type="submit">筛选</button>{'<a class="btn small ghost" href="/">清除</a>' if prefix else ''}</form><div class="nodes">{nodes_html}</div>{pager}</div></section>"""
+    content = f"""{alert}<section class="stats"><div class="card stat"><strong>{total_nodes}</strong><span>已配置节点</span></div><div class="card stat"><strong><i class="dot{' off' if not active else ''}"></i>{'运行中' if active else '异常'}</strong><span>sing-box 服务</span></div><div class="card stat"><strong>{html.escape(str(status.get('version','unknown')))}</strong><span>核心版本</span></div></section><section class="grid"><div class="card pad"><h2>添加固定出口</h2><form method="post" action="/add" class="form-grid"><label>节点名称<input name="name" placeholder="例如 jp-01（仅英文、数字）" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{{0,63}}" maxlength="64" required></label><label>中文备注（可选）<input name="remark" placeholder="例如：日本东京 · 店铺 A" maxlength="80" autocomplete="off"></label><label>上游类型<select name="upstream_type"><option value="socks">SOCKS5</option><option value="http">HTTP</option></select></label><div class="row2"><label>上游 IP 或域名<input name="upstream_host" autocomplete="off" required></label><label>端口<input type="number" name="upstream_port" min="1" max="65535" inputmode="numeric" required></label></div><label>上游用户名<input name="upstream_username" autocomplete="off"></label><label>上游密码<input type="password" name="upstream_password" autocomplete="new-password" maxlength="255" required></label><label>预期出口 IP（必填）<input name="expected_exit_ip" placeholder="必须与实际固定出口一致" autocomplete="off" required></label><label>指定 SS 端口（可选）<input type="number" name="listen_port" min="20000" max="39999" inputmode="numeric" placeholder="留空自动分配"></label><label class="check"><input type="checkbox" name="udp"><span>启用 UDP<br><small class="hint">仅 SOCKS5 且供应商明确支持 UDP 时开启；HTTP 不支持 UDP</small></span></label><input type="hidden" name="csrf" value="{csrf}"><button class="btn primary full" type="submit">添加并生成二维码</button></form></div><div class="card pad"><div class="list-head"><h2>节点列表</h2><span class="hint">{count_text} · 第 {current_page}/{page_count} 页</span></div><form method="get" action="/" class="filter-form"><input type="text" name="prefix" value="{html.escape(prefix, quote=True)}" maxlength="64" pattern="[A-Za-z0-9_.-]*" placeholder="按节点 ID 前缀筛选，例如 jp-"><button class="btn small" type="submit">筛选</button>{'<a class="btn small ghost" href="/">清除</a>' if prefix else ''}</form><div class="nodes">{nodes_html}</div>{pager}</div></section>"""
     return layout(content, csrf)
 
 
@@ -665,7 +710,7 @@ def edit_page(node: dict, csrf: str) -> str:
     upstream_type = node.get("upstream_type", "socks")
     socks_selected = " selected" if upstream_type == "socks" else ""
     http_selected = " selected" if upstream_type == "http" else ""
-    content = f"""<a class="back" href="/">← 返回节点列表</a><section class="card pad"><h2>更新 {name} 的上游</h2><p class="hint">SS 端口和二维码保持不变。用户名和密码需要重新输入。</p><form method="post" action="/update" class="form-grid"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><label>上游类型<select name="upstream_type"><option value="socks"{socks_selected}>SOCKS5</option><option value="http"{http_selected}>HTTP</option></select></label><div class="row2"><label>上游 IP 或域名<input name="upstream_host" value="{host}" required></label><label>端口<input type="number" name="upstream_port" value="{int(node['upstream_port'])}" min="1" max="65535" required></label></div><label>上游用户名<input name="upstream_username" autocomplete="off"></label><label>新的上游密码<input type="password" name="upstream_password" autocomplete="new-password" maxlength="255" required></label><label>预期出口 IP（可选）<input name="expected_exit_ip" value="{expected}"></label><label class="check"><input type="checkbox" name="udp"{checked}><span>启用 UDP<br><small class="hint">仅 SOCKS5 且供应商明确支持 UDP 时开启；HTTP 不支持 UDP</small></span></label><button class="btn primary" type="submit">保存更新</button></form></section>"""
+    content = f"""<a class="back" href="/">← 返回节点列表</a><section class="card pad"><h2>更新 {name} 的上游</h2><p class="hint">SS 端口和二维码保持不变。用户名和密码需要重新输入。</p><form method="post" action="/update" class="form-grid"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{name}"><label>上游类型<select name="upstream_type"><option value="socks"{socks_selected}>SOCKS5</option><option value="http"{http_selected}>HTTP</option></select></label><div class="row2"><label>上游 IP 或域名<input name="upstream_host" value="{host}" required></label><label>端口<input type="number" name="upstream_port" value="{int(node['upstream_port'])}" min="1" max="65535" required></label></div><label>上游用户名<input name="upstream_username" autocomplete="off"></label><label>新的上游密码<input type="password" name="upstream_password" autocomplete="new-password" maxlength="255" required></label><label>预期出口 IP（必填）<input name="expected_exit_ip" value="{expected}" required></label><label class="check"><input type="checkbox" name="udp"{checked}><span>启用 UDP<br><small class="hint">仅 SOCKS5 且供应商明确支持 UDP 时开启；HTTP 不支持 UDP</small></span></label><button class="btn primary" type="submit">保存更新</button></form></section>"""
     return layout(content, csrf, title="更新节点")
 
 
@@ -689,11 +734,18 @@ def password_page(csrf: str, error: str = "") -> str:
     return layout(content, csrf, title="安全设置")
 
 
-def qr_page(name: str, csrf: str) -> str:
+def qr_page(
+    name: str, csrf: str, uri: str, stable_uri: str, clash_url: str,
+    hy2_uri: str = "", hy2_clash_url: str = "",
+) -> str:
     escaped = html.escape(name)
     quoted = urllib.parse.quote(name, safe="")
-    content = f"""<a class="back" href="/">← 返回节点列表</a><section class="card pad qr-wrap"><h2>{escaped}</h2><p class="hint">使用 Shadowrocket 或其他兼容客户端扫描。二维码等同节点密码，请勿公开分享。</p><img class="qr" src="/qr/{quoted}.png" alt="{escaped} Shadowsocks 二维码"></section>"""
-    return layout(content, csrf, title="节点二维码")
+    safe_uri = html.escape(uri, quote=True)
+    safe_stable_uri = html.escape(stable_uri, quote=True)
+    safe_clash_url = html.escape(clash_url, quote=True)
+    hy2_html = hy2_section(name, hy2_uri, hy2_clash_url, "hk")
+    content = f"""<a class="back" href="/">← 返回节点列表</a><section class="card pad qr-wrap"><h2>{escaped}</h2><h3>稳定入口 · 443/TLS</h3><p class="hint">推荐 Shadowrocket 等兼容客户端使用。所有节点共享 HTTPS 端口，但仍按各自密码绑定固定出口。</p><img class="qr" src="/stable-qr/{quoted}.png" alt="{escaped} 稳定入口二维码"><div class="uri-panel"><h3>稳定 Trojan URL</h3><p class="hint">不能扫码时，复制此链接导入。它通过 443/TLS + WebSocket 连接。</p><div class="uri-field"><input type="text" value="{safe_stable_uri}" readonly aria-label="稳定 Trojan URL"><div class="uri-actions"><a class="btn primary" href="{safe_stable_uri}">直接打开兼容客户端</a></div></div></div><div class="uri-panel"><h3>Clash 配置 URL（安卓）</h3><p class="hint">适用于只接受 http(s) Clash 配置文件的客户端。该配置也已切换到稳定 443 入口。</p><div class="uri-field"><input type="text" value="{safe_clash_url}" readonly aria-label="Clash 配置 URL"><div class="uri-actions"><a class="btn primary" href="{safe_clash_url}">检查配置地址</a></div></div><p class="hint">一个配置地址只包含当前这一个节点。</p></div>{hy2_html}<div class="uri-panel"><h3>旧 Shadowsocks 入口（备用）</h3><p class="hint">旧高位端口暂时保留，仅用于回退。</p><img class="qr" src="/qr/{quoted}.png" alt="{escaped} Shadowsocks 备用二维码"><div class="uri-field"><input type="text" value="{safe_uri}" readonly aria-label="Shadowsocks 备用 URL"><div class="uri-actions"><a class="btn ghost" href="{safe_uri}">打开旧入口</a></div></div></div><p class="hint">二维码和 URL 均包含节点凭据，请勿公开分享。</p></section>"""
+    return layout(content, csrf, title="稳定入口 / 备用入口")
 
 
 class PanelServer(ThreadingHTTPServer):
@@ -707,6 +759,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def is_public(self) -> bool:
         return self.headers.get("X-Panel-Public", "") == "1"
+
+    def cookie_secure(self) -> str:
+        """Require Secure cookies publicly, but allow loopback SSH tunnels over HTTP."""
+        return "; Secure" if self.is_public() else ""
 
     def remote_ip(self) -> str:
         candidate = self.headers.get("X-Real-IP", "") if self.is_public() else self.client_address[0]
@@ -740,7 +796,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+            (speed_csp() if urllib.parse.urlsplit(self.path).path.startswith("/speed/") else "")
+            + "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
         )
 
     def html(self, body: str, status: int = 200, cookies: list[str] | None = None) -> None:
@@ -758,6 +815,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_json(self, value: dict, status: int = 200) -> None:
+        self.data(
+            json.dumps(value, ensure_ascii=False).encode("utf-8"),
+            "application/json; charset=utf-8",
+            status=status,
+        )
+
     def redirect(self, location: str, cookies: list[str] | None = None) -> None:
         self.send_response(HTTPStatus.SEE_OTHER)
         self.send_header("Location", location)
@@ -767,7 +831,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def flash_redirect(self, kind: str, message: str, location: str = "/") -> None:
-        cookie = f"{FLASH_COOKIE}={flash_value(kind, message)}; Path=/; Max-Age=45; HttpOnly; Secure; SameSite=Strict"
+        cookie = f"{FLASH_COOKIE}={flash_value(kind, message)}; Path=/; Max-Age=45; HttpOnly{self.cookie_secure()}; SameSite=Strict"
         self.redirect(location, [cookie])
 
     def require_session(self) -> str | None:
@@ -805,9 +869,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get("Sec-Fetch-Site", "") == "same-origin"
                 and request_host == expected_host
             )
-        host = self.headers.get("Host", f"{HOST}:{PORT}")
-        local_origin = "http://" + host
-        return origin == local_origin or (not origin and referer.startswith(local_origin + "/"))
+
+        # A direct request can only reach this service through its loopback
+        # listener (normally an authenticated SSH tunnel).  Public Nginx
+        # requests are handled by the strict branch above.  Trust the actual
+        # peer address here instead of browser Origin values, which local
+        # proxy/extension software may rewrite to null or a non-HTTP scheme.
+        try:
+            return ipaddress.ip_address(self.client_address[0]).is_loopback
+        except (AttributeError, IndexError, ValueError):
+            return False
 
     def require_csrf(self, form: dict[str, str], session: str) -> bool:
         return self.valid_origin() and hmac.compare_digest(form.get("csrf", ""), csrf_token(session))
@@ -815,6 +886,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+        server_id = urllib.parse.parse_qs(parsed.query).get("server_id", ["hk"])[-1]
         try:
             requested_page = max(1, int(urllib.parse.parse_qs(parsed.query).get("page", ["1"])[-1]))
         except (TypeError, ValueError):
@@ -824,6 +896,44 @@ class Handler(BaseHTTPRequestHandler):
         )
         if path == "/healthz":
             self.data(b"ok\n", "text/plain; charset=utf-8")
+            return
+        if path.startswith("/clash-hy2/"):
+            match = re.fullmatch(
+                r"/clash-hy2/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})/([0-9a-f]{40})\.yaml",
+                path,
+            )
+            if not match or server_id != "hk":
+                self.data(b"not found\n", "text/plain; charset=utf-8", status=404)
+                return
+            name, token = match.groups()
+            try:
+                result = call_helper("hy2_clash", {"name": name, "token": token})
+                content = result.get("content", "")
+                if not isinstance(content, str) or not content.startswith("mixed-port:") or len(content) > 65536:
+                    raise PanelError("invalid Hysteria2 configuration")
+            except PanelError:
+                self.data(b"not found\n", "text/plain; charset=utf-8", status=404)
+                return
+            self.data(content.encode("utf-8"), "application/yaml; charset=utf-8")
+            return
+        if path.startswith("/clash/"):
+            match = re.fullmatch(
+                r"/clash/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})/([0-9a-f]{40})\.yaml",
+                path,
+            )
+            if not match:
+                self.data(b"not found\n", "text/plain; charset=utf-8", status=404)
+                return
+            name, token = match.groups()
+            try:
+                result = call_helper("clash", {"name": name, "token": token})
+                content = result.get("content", "")
+                if not isinstance(content, str) or not content.startswith("mixed-port:") or len(content) > 65536:
+                    raise PanelError("invalid Clash configuration")
+            except PanelError:
+                self.data(b"not found\n", "text/plain; charset=utf-8", status=404)
+                return
+            self.data(content.encode("utf-8"), "application/yaml; charset=utf-8")
             return
         if path == "/robots.txt":
             self.data(b"User-agent: *\nDisallow: /\n", "text/plain; charset=utf-8")
@@ -853,6 +963,27 @@ class Handler(BaseHTTPRequestHandler):
             return
         csrf = csrf_token(session)
         try:
+            if path.startswith("/speed/status/"):
+                ident = path[len("/speed/status/") :]
+                try:
+                    if server_id != "hk":
+                        raise ValueError("invalid speed scope")
+                    owner = hashlib.sha256(session.encode()).hexdigest()
+                    job = SPEED_JOBS.get(owner, ident)
+                except ValueError:
+                    self.send_json({"error": "测速任务不存在或已过期"}, status=404)
+                    return
+                self.send_json(job)
+                return
+            if path.startswith("/speed/"):
+                name = urllib.parse.unquote(path[len("/speed/") :])
+                if server_id != "hk" or not NAME_RE.fullmatch(name):
+                    raise PanelError("无效测速范围")
+                names = {item["name"] for item in call_helper("list")["nodes"]}
+                if name not in names:
+                    raise PanelError("节点不存在")
+                self.html(layout(speed_content(name, "hk", csrf), csrf, title="固定出口测速"))
+                return
             if path == "/":
                 nodes = call_helper("list")["nodes"]
                 status = call_helper("status")
@@ -861,7 +992,9 @@ class Handler(BaseHTTPRequestHandler):
                 clear = []
                 if morsel:
                     flash = read_flash(morsel.value)
-                    clear.append(f"{FLASH_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
+                    clear.append(
+                        f"{FLASH_COOKIE}=; Path=/; Max-Age=0; HttpOnly{self.cookie_secure()}; SameSite=Strict"
+                    )
                 self.html(
                     dashboard(nodes, status, csrf, flash, requested_page, requested_prefix),
                     cookies=clear,
@@ -897,6 +1030,20 @@ class Handler(BaseHTTPRequestHandler):
                 png = call_helper("qr", {"name": name}, binary=True)
                 self.data(png, "image/png")
                 return
+            if path.startswith("/stable-qr/") and path.endswith(".png"):
+                name = urllib.parse.unquote(path[len("/stable-qr/") : -len(".png")])
+                if not NAME_RE.fullmatch(name):
+                    raise PanelError("无效节点名称")
+                png = call_helper("stable_qr", {"name": name}, binary=True)
+                self.data(png, "image/png")
+                return
+            if path.startswith("/hy2-qr/") and path.endswith(".png"):
+                name = urllib.parse.unquote(path[len("/hy2-qr/") : -len(".png")])
+                if server_id != "hk" or not NAME_RE.fullmatch(name):
+                    raise PanelError("无效节点名称或服务器范围")
+                png = call_helper("hy2_qr", {"name": name}, binary=True)
+                self.data(png, "image/png")
+                return
             if path.startswith("/qr/"):
                 name = urllib.parse.unquote(path[len("/qr/") :])
                 if not NAME_RE.fullmatch(name):
@@ -904,7 +1051,34 @@ class Handler(BaseHTTPRequestHandler):
                 names = {item["name"] for item in call_helper("list")["nodes"]}
                 if name not in names:
                     raise PanelError("节点不存在")
-                self.html(qr_page(name, csrf))
+                uri_result = call_helper("uri", {"name": name})
+                uri = uri_result.get("uri", "")
+                if not isinstance(uri, str) or not uri.startswith("ss://") or len(uri) > 4096:
+                    raise PanelError("节点 URL 不可用")
+                stable_uri = uri_result.get("stable_uri", "")
+                if (
+                    not isinstance(stable_uri, str)
+                    or not stable_uri.startswith("trojan://")
+                    or len(stable_uri) > 4096
+                ):
+                    raise PanelError("稳定节点 URL 不可用")
+                clash_token = uri_result.get("clash_token", "")
+                if not isinstance(clash_token, str) or not re.fullmatch(r"[0-9a-f]{40}", clash_token):
+                    raise PanelError("Clash 配置 URL 不可用")
+                clash_url = (
+                    f"{PUBLIC_ORIGIN}/clash/"
+                    f"{urllib.parse.quote(name, safe='')}/{clash_token}.yaml"
+                )
+                hy2_uri = uri_result.get("hy2_uri", "")
+                if not isinstance(hy2_uri, str) or (hy2_uri and (
+                    not hy2_uri.startswith("hysteria2://") or len(hy2_uri) > 4096
+                )):
+                    raise PanelError("Hysteria2 URL 不合法")
+                hy2_clash_url = (
+                    f"{PUBLIC_ORIGIN}/clash-hy2/{urllib.parse.quote(name, safe='')}/"
+                    f"{clash_token}.yaml?server_id=hk"
+                ) if hy2_uri else ""
+                self.html(qr_page(name, csrf, uri, stable_uri, clash_url, hy2_uri, hy2_clash_url))
                 return
             self.html(layout('<section class="card pad"><h2>页面不存在</h2></section>', csrf), status=404)
         except PanelError as exc:
@@ -966,19 +1140,51 @@ class Handler(BaseHTTPRequestHandler):
                 return
             LOGIN_FAILURES.pop(ip, None)
             token = issue_session()
-            cookie = f"{SESSION_COOKIE}={token}; Path=/; Max-Age={SESSION_AGE}; HttpOnly; Secure; SameSite=Strict"
+            cookie = f"{SESSION_COOKIE}={token}; Path=/; Max-Age={SESSION_AGE}; HttpOnly{self.cookie_secure()}; SameSite=Strict"
             self.redirect("/", [cookie])
             return
         session = self.session()
         if not session:
             self.redirect("/login")
             return
+        if path == "/speed/start":
+            try:
+                form = self.form()
+                if not self.require_csrf(form, session):
+                    self.send_json({"error": "安全校验失败，请刷新页面后重试"}, status=403)
+                    return
+                name = form.get("name", "")
+                server_id = form.get("server_id", "hk")
+                query_scope = urllib.parse.parse_qs(
+                    urllib.parse.urlsplit(self.path).query, keep_blank_values=True,
+                ).get("server_id", ["hk"])
+                if (server_id != "hk" or query_scope != ["hk"] or not NAME_RE.fullmatch(name)
+                        or set(form) - {"csrf", "name", "server_id"}):
+                    raise PanelError("无效测速范围")
+                names = {item["name"] for item in call_helper("list")["nodes"]}
+                if name not in names:
+                    raise PanelError("节点不存在")
+                owner = hashlib.sha256(session.encode()).hexdigest()
+                job = SPEED_JOBS.start(
+                    owner, "hk", name,
+                    lambda: call_helper("speed", {"name": name}, timeout=65)["result"],
+                )
+            except (PanelError, ValueError):
+                self.send_json({"error": "无法开始测速：请确认节点有效且没有正在运行的任务"}, status=400)
+                return
+            self.send_json(job, status=202)
+            return
         try:
             form = self.form()
             if not self.require_csrf(form, session):
                 raise PanelError("安全校验失败，请刷新页面后重试")
             if path == "/logout":
-                self.redirect("/login", [f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"])
+                self.redirect(
+                    "/login",
+                    [
+                        f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly{self.cookie_secure()}; SameSite=Strict"
+                    ],
+                )
                 return
             if path in {"/add", "/update"}:
                 payload = {
@@ -1063,7 +1269,12 @@ class Handler(BaseHTTPRequestHandler):
                 with AUTH_LOCK:
                     atomic_json(AUTH_FILE, password_record(password))
                     rotate_secret()
-                self.redirect("/login", [f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"])
+                self.redirect(
+                    "/login",
+                    [
+                        f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly{self.cookie_secure()}; SameSite=Strict"
+                    ],
+                )
                 return
             raise PanelError("不支持的操作")
         except PanelError as exc:
@@ -1071,6 +1282,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt: str, *args) -> None:
         path = urllib.parse.urlsplit(self.path).path
+        if path.startswith("/clash/"):
+            path = "/clash/<redacted>"
+        elif path.startswith("/clash-hy2/"):
+            path = "/clash-hy2/<redacted>"
         print(f"HTTP ip={self.remote_ip()} method={self.command} path={path} status={args[1] if len(args) > 1 else '-'}", flush=True)
 
 

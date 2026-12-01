@@ -35,12 +35,13 @@ class RemarkValidationTests(unittest.TestCase):
                 "upstream_port": "1080",
                 "upstream_username": "user",
                 "upstream_password": "password",
-                "expected_exit_ip": "",
+                "expected_exit_ip": "203.0.113.10",
                 "udp": False,
             },
             "add",
         )
         self.assertEqual(password, "password")
+        self.assertEqual(argv[argv.index("--expected-exit-ip") + 1], "203.0.113.10")
         self.assertEqual(argv[argv.index("--remark") + 1], "日本东京 · 店铺 A")
 
 

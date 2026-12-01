@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec /usr/local/libexec/nodegw-hy2-cert-sync

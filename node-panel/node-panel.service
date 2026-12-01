@@ -16,6 +16,7 @@ RestartSec=3s
 TimeoutStopSec=10s
 UMask=0077
 Environment=PYTHONUNBUFFERED=1
+Environment=NODEPANEL_PUBLIC_ORIGIN=https://nodes.example.com
 
 # The unprivileged panel may elevate only the allow-listed helper through sudo.
 # Keep the root helper's capability ceiling limited to state-file ownership and
@@ -36,9 +37,9 @@ RestrictRealtime=true
 LockPersonality=true
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-ReadWritePaths=/var/lib/node-panel /etc/node-gateway /etc/sing-box /var/lib/node-gateway /etc/ufw
+ReadWritePaths=/var/lib/node-panel /etc/node-gateway /etc/sing-box /var/lib/node-gateway /etc/ufw /run/lock -/run/ufw.lock
 MemoryHigh=48M
-MemoryMax=96M
+MemoryMax=128M
 TasksMax=64
 
 [Install]

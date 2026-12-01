@@ -8,6 +8,7 @@ import importlib.machinery
 import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 def load_module(name: str, default_path: str, local_path: Path):
@@ -24,10 +25,10 @@ def load_module(name: str, default_path: str, local_path: Path):
 
 
 HERE = Path(__file__).resolve().parent
-nodegw = load_module("nodegw", "/usr/local/sbin/nodegw", HERE / "nodegw.py")
+nodegw = load_module("nodegw", str(HERE / "nodegw.py"), HERE / "nodegw.py")
 helper = load_module(
     "nodepanel_helper",
-    "/usr/local/libexec/nodepanel-helper",
+    str(HERE.parent / "node-panel" / "nodepanel_helper.py"),
     HERE.parent / "node-panel" / "nodepanel_helper.py",
 )
 
@@ -42,7 +43,7 @@ def sample_node(**changes):
         "upstream_port": 8080,
         "upstream_username": "user",
         "upstream_password": "pass",
-        "expected_exit_ip": "",
+        "expected_exit_ip": "192.0.2.10",
         "udp": False,
     }
     node.update(changes)
@@ -50,6 +51,11 @@ def sample_node(**changes):
 
 
 class RenderConfigTests(unittest.TestCase):
+    def setUp(self) -> None:
+        config = patch.object(nodegw, "settings", return_value={"public_host": "nodes.example.test"})
+        config.start()
+        self.addCleanup(config.stop)
+
     def test_legacy_node_defaults_to_socks5(self) -> None:
         config = nodegw.render_config({"version": 1, "nodes": [sample_node()]})
         outbound = config["outbounds"][0]
@@ -75,7 +81,7 @@ class HelperValidationTests(unittest.TestCase):
             "upstream_port": "8080",
             "upstream_username": "user",
             "upstream_password": "pass",
-            "expected_exit_ip": "",
+            "expected_exit_ip": "192.0.2.10",
             "udp": False,
         }
         payload.update(changes)
